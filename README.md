@@ -208,3 +208,16 @@ curl http://localhost:4001/config | python3 -m json.tool
 curl http://localhost:4001/in_label/health | python3 -m json.tool
 curl http://localhost:4001/in_a4/health    | python3 -m json.tool
 ```
+
+---
+
+## 🖨🖨 In hàng loạt (thêm 07/12/2026 — dùng cho app `donhang`)
+
+Link: `https://thaohoang-label.thangmotsach.com/in_label#hangloat=<mã>`
+
+- `<mã>` = base64url của JSON `{ "tieuDe": "...", "ds": [ { "raw": "<nội dung tem>", "soTem": 6, "nhan": "..." } ] }`
+- `raw` giống hệt nội dung sau dấu `?` của link in 1 cái (có dòng `khuA`/`khuB`, `noLogo`).
+- Trang hiện danh sách tem (xem trước từng tem, sửa được số tem) → **In tất cả**: vẽ từng tem bằng `draw()`, xoay + bù lệch
+  theo khu như in 1 cái, gửi lần lượt `POST /in_label/print` tới máy in của khu ghi trong tem. Tem lỗi viền đỏ → **In lại tem lỗi**.
+- Dùng `#hash` nên link dài bao nhiêu cũng không bị máy chủ / Cloudflare cắt. Link in 1 cái (`?…`) chạy như cũ.
+- Không đổi `server.js` — chỉ thêm khối "IN HÀNG LOẠT" cuối `index.html` và 1 dòng đầu hàm khởi động.

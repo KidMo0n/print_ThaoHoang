@@ -1215,6 +1215,8 @@ function loadSavedLogo(){
 }
 
 window.addEventListener('DOMContentLoaded',()=>{
+  // In hàng loạt: link dạng /in_label#hangloat=<base64url JSON> (do app donhang tạo)
+  if(location.hash.indexOf('#hangloat=')===0){ moHangLoat(); return; }
   const raw = getParam();
   if(!raw){ge('alNoP').classList.add('on');return;}
 
@@ -1807,6 +1809,124 @@ async function settingsSaveKhu(khu, baseUrl){
     msgEl.className = 'smsg err';
     msgEl.textContent = 'Lỗi kết nối: ' + e.message;
   }
+}
+</script>
+
+<!-- ═══════════════════════════════════════════════════════
+     IN HÀNG LOẠT (thêm 07/12/2026 cho app donhang)
+     Link: /in_label#hangloat=<base64url của JSON {tieuDe, ds:[{raw, soTem, nhan}]}>
+       raw   = đúng nội dung tem như link in 1 cái (có dòng khuA/khuB, noLogo)
+       soTem = số tem cần in (mặc định = số thùng × 2)
+     Vẽ từng tem bằng chính hàm draw() của trang, xoay + bù lệch như in 1 cái,
+     gửi lần lượt POST /in_label/print tới máy in của khu ghi trong tem.
+     Dùng #hash nên link dài bao nhiêu cũng không bị máy chủ / Cloudflare cắt.
+═══════════════════════════════════════════════════════ -->
+<style>
+#hlOv{display:none;position:fixed;inset:0;z-index:2000;background:#111;color:#fff;overflow:auto;font-family:system-ui,sans-serif}
+#hlOv.on{display:block}
+#hlOv .hl-dau{position:sticky;top:0;background:#1f2b14;padding:12px 14px;z-index:2}
+#hlOv h2{margin:0 0 4px;font-size:18px}
+#hlOv .hl-tong{font-size:14px;opacity:.85}
+#hlOv .hl-nut{display:flex;gap:8px;margin-top:10px}
+#hlOv .hl-nut button{flex:1;min-height:48px;border:0;border-radius:12px;font-size:17px;font-weight:700}
+#hlOv .hl-in{background:#9cc068;color:#111}
+#hlOv .hl-dong{background:#333;color:#fff}
+#hlOv .hl-ds{padding:10px 12px 40px;display:flex;flex-direction:column;gap:10px}
+#hlOv .hl-the{background:#1d1d1d;border:2px solid #333;border-radius:12px;padding:8px;display:flex;gap:10px;align-items:center}
+#hlOv .hl-the.ok{border-color:#2e7d32}
+#hlOv .hl-the.loi{border-color:#c62828}
+#hlOv .hl-the.dang{border-color:#f0b45a}
+#hlOv .hl-the canvas{width:150px;height:auto;background:#fff;border-radius:6px;flex:0 0 150px}
+#hlOv .hl-ten{flex:1;font-size:14px;line-height:1.35}
+#hlOv .hl-ten b{font-size:16px}
+#hlOv .hl-sl{display:flex;align-items:center;gap:4px}
+#hlOv .hl-sl input{width:54px;font-size:18px;text-align:center;border-radius:8px;border:1px solid #555;background:#000;color:#fff;padding:6px}
+#hlOv .hl-tt{font-size:13px;margin-top:4px}
+</style>
+<div id="hlOv">
+  <div class="hl-dau">
+    <h2 id="hlTieuDe">In hàng loạt</h2>
+    <div class="hl-tong" id="hlTong"></div>
+    <div class="hl-nut"><button class="hl-dong" onclick="dongHangLoat()">Đóng</button><button class="hl-in" id="hlNutIn" onclick="inHangLoat()">In tất cả</button></div>
+  </div>
+  <div class="hl-ds" id="hlDs"></div>
+</div>
+<script>
+let HL = [];
+function giaiMaHangLoat(s){
+  s = s.replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='=';
+  const bin = atob(s), bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+function hlKhu(raw){ return /khuB/.test(raw) ? 'B' : (/khuA/.test(raw) ? 'A' : null); }
+function hlSach(raw){ return raw.replace(/noLogo/g,'').replace(/khuA|khuB/g,'').trim(); }
+function hlVe(it){
+  draw(it.cv, parse(hlSach(it.raw)), !/noLogo/.test(it.raw));
+}
+function hlTong(){
+  const tem = HL.reduce((s,x)=>s+(x.chon?x.soTem:0),0);
+  const khus = [...new Set(HL.map(x=>x.khu))].map(k=>'Khu '+(k||'?')).join(', ');
+  ge('hlTong').textContent = HL.length+' loại tem · '+tem+' tem · '+khus;
+  ge('hlNutIn').textContent = 'In tất cả ('+tem+' tem)';
+}
+async function moHangLoat(){
+  let goi;
+  try{ goi = giaiMaHangLoat(location.hash.slice('#hangloat='.length)); }
+  catch(e){ alert('Link in hàng loạt bị lỗi: '+e.message); return; }
+  ge('hlOv').classList.add('on');
+  ge('hlTieuDe').textContent = goi.tieuDe || 'In hàng loạt';
+  if(LOGO_B64) await new Promise(r=>{ preloadLogo(LOGO_B64, r); setTimeout(r, 1500); });
+  // phải chờ font Barlow Condensed tải xong, nếu không tem vẽ ra bằng font dự phòng
+  try{ await Promise.race([Promise.all(['400','600','700','800','900'].map(w=>document.fonts.load(w+' 40px "'+FONT+'"'))), new Promise(r=>setTimeout(r,4000))]); await document.fonts.ready; }catch(_){}
+  HL = (goi.ds||[]).map((x,i)=>({ raw:String(x.raw||''), soTem:Math.max(1,parseInt(x.soTem)||autoQty(parse(hlSach(String(x.raw||''))))),
+    nhan:x.nhan||'', khu:hlKhu(String(x.raw||'')), chon:true, tt:'', i }));
+  const ds = ge('hlDs'); ds.innerHTML = '';
+  for(const it of HL){
+    const the = document.createElement('div'); the.className='hl-the'; it.the=the;
+    it.cv = document.createElement('canvas');
+    const ten = document.createElement('div'); ten.className='hl-ten';
+    const d = parse(hlSach(it.raw));
+    ten.innerHTML = '<b></b><div class="hl-phu"></div><div class="hl-sl">Số tem <input type="number" min="0" max="99"></div><div class="hl-tt"></div>';
+    ten.querySelector('b').textContent = (d.tree||'') ;
+    ten.querySelector('.hl-phu').textContent = (it.nhan || (d.cust||'').split('|')[0]) + ' · Khu ' + (it.khu||'?');
+    const o = ten.querySelector('input'); o.value = it.soTem;
+    o.oninput = ()=>{ it.soTem = Math.max(0, Math.min(99, parseInt(o.value)||0)); it.chon = it.soTem>0; hlTong(); };
+    it.ttEl = ten.querySelector('.hl-tt');
+    the.appendChild(it.cv); the.appendChild(ten); ds.appendChild(the);
+    hlVe(it);
+  }
+  hlTong();
+}
+function dongHangLoat(){ ge('hlOv').classList.remove('on'); history.replaceState(null,'',location.pathname); location.reload(); }
+let hlDangIn = false;
+async function inHangLoat(){
+  if(hlDangIn) return; hlDangIn = true;
+  const nut = ge('hlNutIn'); nut.disabled = true;
+  const lech = {};
+  let ok = 0, loi = 0;
+  for(const it of HL){
+    if(!it.chon || it.tt==='ok') continue;
+    if(!it.khu){ it.the.className='hl-the loi'; it.ttEl.textContent='Tem không ghi khu A/B'; loi++; continue; }
+    it.the.className='hl-the dang'; it.ttEl.textContent='Đang in…';
+    it.the.scrollIntoView({block:'center', behavior:'smooth'});
+    try{
+      if(!lech[it.khu]) lech[it.khu] = await layLech(it.khu);
+      hlVe(it);
+      const b64 = xoayChoIn(it.cv, lech[it.khu]).toDataURL('image/png').split(',')[1];
+      const r = await fetch(SRV[it.khu]+'/print',{ method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({imageBase64:b64, numCopies:it.soTem}) });
+      const j = await r.json();
+      if(!j.success) throw new Error(j.message||'Máy in không nhận');
+      it.tt='ok'; it.the.className='hl-the ok'; it.ttEl.textContent='✓ Đã gửi '+it.soTem+' tem'; ok++;
+    }catch(e){
+      it.tt='loi'; it.the.className='hl-the loi'; it.ttEl.textContent='✗ '+e.message; loi++;
+    }
+    await new Promise(r=>setTimeout(r,250));
+  }
+  hlDangIn = false; nut.disabled = false;
+  nut.textContent = loi ? ('In lại '+loi+' tem lỗi') : 'Đã in xong ✓';
+  ge('hlTong').textContent = 'Đã gửi '+ok+' loại tem' + (loi ? (' · lỗi '+loi+' — kiểm máy in rồi bấm In lại') : ' tới máy in');
 }
 </script>
 </body>
